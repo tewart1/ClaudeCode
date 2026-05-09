@@ -1,0 +1,49 @@
+_meta:
+  description: 梦尔达上传功能冒烟测试数据集
+  version: "1.0"
+  executor_compatible: true
+
+auth:
+  login_api: http://www.test-ops.medkj-system.com/api/med-system/dingtalk/employee/login
+  mobilePhone: "17382295379"
+
+data_sets:
+  - id: 1
+    test_data:
+      url: http://www.test-ops.medkj-system.com/material-library/upload-material
+      upload_image_btn: //*[@id="app"]/div[1]/div[2]/div[2]/main/div/div[1]/form/div[1]/div[4]/div[1]/div[2]/div[2]
+      upload_area: //*[@id="upload-area-file"]
+      image_file: picture.jpg
+      channel_radio: //*[@id="el-id-9757-340"]/label[2]/span[2]
+      brand_select: //*[@id="el-id-9757-341"]
+      brand_input: "SDX / SDX美白软膜"
+      title_select: //*[@id="el-id-9757-342"]
+      title_input: "SDX 美白软膜 - 小红书种草图文"
+      submit_btn: //*[@id="app"]/div[1]/div[2]/div[2]/main/div/div[1]/div/button[1]
+    expected:
+      success_redirect: http://www.test-ops.medkj-system.com/material-library/material-list
+      success_message: "上传成功"
+
+  - id: 2
+    test_data:
+      url: http://www.test-ops.medkj-system.com/material-library/upload-material
+      upload_video_btn: //*[@id="app"]/div[1]/div[2]/div[2]/main/div/div[1]/form/div[1]/div[4]/div[1]/div[2]/div[1]
+      upload_area: //*[@id="upload-area-file"]
+      video_file: 101494-video-720.mp4
+      channel_radio: //*[@id="el-id-9757-340"]/label[2]/span[2]
+      brand_select: //*[@id="el-id-9757-341"]
+      brand_input: "海洋至尊 / 海洋至尊蓬松水"
+      title_select: //*[@id="el-id-9757-342"]
+      title_input: "海洋至尊 / 海洋至尊蓬松水 - 小红书种草视频"
+      submit_btn: //*[@id="app"]/div[1]/div[2]/div[2]/main/div/div[1]/div/button[1]
+    expected:
+      success_redirect: http://www.test-ops.medkj-system.com/material-library/material-list
+      success_message: "上传成功"
+
+
+  - id: 3
+    test_data:
+      url: http://www.test-ops.medkj-system.com/material-library/upload-material
+      submit_btn: //*[@id="app"]/div[1]/div[2]/div[2]/main/div/div[1]/div/button[1]
+    expected:
+      error_no_material: "请上传文件"
