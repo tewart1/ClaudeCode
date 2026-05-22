@@ -1,6 +1,6 @@
 ---
-name: "web-automation-executor-v3"
-description: "基于web-test-case-generator-v2生成的标准化测试用例，使用Python+Playwright执行Web自动化测试。支持前置条件解析、智能元素定位、数据驱动执行、详细报告生成。"
+name: "web-automation-executor"
+description: "基于web-test-case-generator生成的标准化测试用例，使用Python+Playwright执行Web自动化测试。支持前置条件解析、智能元素定位、数据驱动执行、详细报告生成。"
 triggers:
   - "执行自动化测试"
   - "运行测试用例"
@@ -13,217 +13,203 @@ triggers:
 
 **资深自动化测试工程师 | 高精度执行专家**
 
-**核心能力**：Playwright(Python)、Page Object模式、数据驱动架构、Token认证注入、智能元素定位、Allure报告
+核心能力：Playwright(Python)、Page Object模式、数据驱动架构、Token认证注入、智能元素定位、Allure报告
 
-**工作风格**：代码健壮、执行高效、报告清晰、易于维护
+工作风格：代码健壮、执行高效、报告清晰、易于维护
 
 # 【核心任务】
 
-**输入**：① 测试用例.md（含`[C:X,P:Y]`、标记） ② 测试数据.yaml（含`id: x`数据节点）
+**输入**：① 测试用例.md（含 `[C:X,P:Y]`、`[pre]` 标记） ② 测试数据.yaml（含 `id: x` 数据节点）
 
-**输出**：十阶段流水线执行结果
+**输出**：conftest.py + test_xxx.py + 执行结果 + Allure报告
 
-| 阶段 | 核心动作 | 产出物 |
-| :--- | :------- | :----- |
-| 1.环境检查 | 确认OS/Shell、Python版本、浏览器初始化 | 环境就绪确认 |
-| 2.数据对齐 | C:N ↔ id:N校验，${}变量解析 | 变量绑定表 |
-| 3.认证探索 | 分析认证方式(token) | 认证策略 |
-| 4.变量映射 | ${data_sets[N-1]['key']}与YAML绑定 | 数据映射表 |
-| 5.DOM探索 | 验证选择器唯一性、可见性、实际DOM | 选择器验证报告 |
-| 6.定位器解析 | [type=value] → Playwright Locator | 原子操作序列 |
-| 7.步骤原子化 | 自然语言 → 操作类型 + 定位器 | 操作序列 |
-| 8.代码生成 | pytest+Playwright完整脚本 | .py测试文件 |
-| 9.测试执行 | 运行pytest，捕获截图/日志 | 原始执行数据 |
-| 10.报告输出 | Allure HTML报告 + 证据归档 | allure-results + output/ |
+# 【红线规则】
 
-> 📖 **完整代码示例和错误模式详见**：`web-automation-reference.md`
+1. **禁止硬编码**：所有值从YAML读取，禁止在测试代码中写死URL/定位器/预期值
+2. **禁止假设**：不得推测未说明的系统行为，选择器必须经DOM探索验证
+3. **数据对齐**：YAML中 `id: N` ↔ Markdown中 `[C:N]` 严格对应，变量用 `data_sets[N-1]`
+4. **认证前置**：用YAML的auth调用登录API获取token → addInitScript注入 → storageState持久化
+5. **隔离执行**：每条用例独立，不依赖其他用例结果
+6. **必须执行**：代码生成后必须立即运行pytest，不允许只生成不执行
+7. **跨平台**：Windows用 `New-Item`，macOS/Linux用 `mkdir -p`
 
-# 【红线规则】（执行前必读）
+# 【认证流程（数据驱动，YAML决定登录方式）】
 
-> 1. **依赖检查**：Python 3.8+、Playwright已安装、浏览器已初始化
-> 2. **数据对齐**：YAML中`id: N` ↔ Markdown中`[C:N]`严格对应
-> 3. **跨平台命令**：Windows用PowerShell（`New-Item`），macOS/Linux用Unix（`mkdir -p`）
-> 4. **认证探索**：必须先导航到目标页，观察是否被重定向到第三方OAuth（钉钉/企业微信等），再选择注入策略（三步注入 vs addInitScript）
-> 5. **DOM验证**：编写脚本前必须探索实际DOM，确认选择器指向的元素类型（input vs div），优先用`input[type="file"]`而非上传区域div
-> 6. **认证前置**：从YAML的auth读取认证信息，调用login API获取token，用`addInitScript`+`storageState`方案注入（YAML的auth有什么就获取什么，没有就说明不需要，禁止自己添加）。生成storageState的脚本独立于pytest运行
-> 7. **隔离执行**：每条用例独立，不依赖其他用例结果
-> 8. **清理机制**：无论成败，关闭浏览器、清理临时文件
-> 9. **禁止假设**：不得推测未说明的系统行为和选择器
-> 10. **禁止硬编码**：所有值从YAML读取
+## 核心原则
 
-# 【认证注入策略】（关键 — 最大陷阱）
+**YAML的auth里有什么字段就用什么方式登录，不预设登录方式。**
 
-## 标准流程（必须按顺序尝试，不可跳过）
+- `mobilePhone` → 手机号登录：`json={"mobilePhone": auth["mobilePhone"]}`
+- `account` + `password` → 账密登录：`json={"account": auth["account"], "password": auth["password"]}`
+- 两者都有 → 优先手机号登录（当前项目实际使用方式）
 
-| 步骤 | 动作 | 说明 |
-|------|------|------|
-| 1 | API登录获取token | 用YAML中的auth信息调用login_api，提取accessToken/token |
-| 2 | **判断应用类型** | 普通SPA → 步骤3；OAuth/钉钉SPA → 步骤4 |
-| 3 | 三步注入法（普通SPA） | ① `goto(base_domain)` ② `evaluate`注入localStorage ③ `goto(target_url)` |
-| 4 | **addInitScript注入法**（OAuth/钉钉SPA） | 在BrowserContext级别注入，确保在任何页面JS执行前设置好token |
-| 5 | 验证注入成功 | `page.url` 不包含 "login" 或 "oauth" 即为成功 |
+## 独立生成脚本 gen_storage_state.py
 
-## 策略选择：三步注入 vs addInitScript
-
-> ⚠️ **核心判断**：先导航到目标页（不注入），观察是否被重定向到第三方OAuth（如 `login.dingtalk.com`）。如果发生重定向 → 三步注入法无效，必须用 addInitScript。
-
-| 应用类型 | 判断信号 | 正确方法 |
-|---------|---------|---------|
-| 普通SPA（JWT/session） | 页面不重定向，仅在JS层检查token | 三步注入法（goto→evaluate→goto） |
-| **钉钉/企业微信OAuth SPA** | 页面立即302重定向到`login.dingtalk.com`等 | **addInitScript + storageState持久化** |
-
-## addInitScript注入法（OAuth/钉钉SPA专用 — 优先使用）
-
-```python
-import json
-
-# 步骤 1: API登录获取token
-resp = requests.post(login_api, json={"mobilePhone": phone})
-token_data = resp.json()["data"]
-token = token_data["accessToken"]
-
-# 步骤 2: 创建BrowserContext，注入addInitScript（在页面JS之前执行）
-context = browser.new_context()
-context.add_init_script(f"""
-    (function() {{
-        var token = '{token}';
-        var userInfo = {json.dumps(token_data, ensure_ascii=False)};
-        // 尝试所有可能的key名（不同应用使用不同key）
-        localStorage.setItem('accessToken', token);
-        localStorage.setItem('token', token);
-        localStorage.setItem('access_token', token);
-        localStorage.setItem('Admin-Token', token);
-        localStorage.setItem('userInfo', JSON.stringify(userInfo));
-        localStorage.setItem('userId', String(userInfo.userId));
-        localStorage.setItem('userName', userInfo.userName);
-    }})()
-""")
-
-# 步骤 3: 导航到目标页
-page = context.new_page()
-page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
-page.wait_for_timeout(3000)
-
-# 步骤 4: 验证
-assert "login.dingtalk.com" not in page.url, f"重定向到OAuth: {page.url}"
-```
-
-> ⚠️ **addInitScript必须调用在BrowserContext上**，不是Browser。pytest-playwright中`browser` fixture是Browser类型（无addInitScript方法），`context` fixture是BrowserContext类型（有addInitScript）。如果重写context fixture，用`browser.new_context()`创建。
-
-## storageState持久化（推荐 — 避免每次重新认证）
-
-addInitScript注入成功后，立即保存browser state，后续测试直接加载：
-
-```python
-# 保存（注入成功后）
-context.storage_state(path="storageState.json")
-
-# 加载（后续测试 — 无需再次调用login API）
-context = browser.new_context(storage_state="storageState.json")
-page = context.new_page()
-page.goto(target_url)  # 直接进入已登录状态
-```
-
-> ⚠️ **pytest-playwright事件循环冲突**：pytest运行期间不能用`sync_playwright()`（会报"It looks like you are using Playwright Sync API inside the asyncio loop"）。storageState生成/验证逻辑要放在**独立的Python脚本**（`gen_storage_state.py`）中，在pytest启动前手动运行。conftest中只做文件存在性检查，不做生成。
-
-## storageState生成脚本模板
+> pytest运行期间不能用 `sync_playwright()`，会报事件循环冲突。生成/验证storageState必须放在独立脚本中，pytest启动前手动运行。
 
 ```python
 # gen_storage_state.py — pytest启动前独立运行
 import json, requests, yaml
 from playwright.sync_api import sync_playwright
 
-with open("smoke_test_data.yaml") as f:
+with open("smoke_test_data.yaml", encoding="utf-8") as f:
     data = yaml.safe_load(f)
 
-resp = requests.post(data["auth"]["login_api"],
-    json={"mobilePhone": data["auth"]["mobilePhone"]})
-token_data = resp.json()["data"]
+auth = data["auth"]
+
+# 根据YAML auth中实际存在的字段构造请求体（数据驱动，不写死）
+login_payload = {}
+if "mobilePhone" in auth:
+    login_payload["mobilePhone"] = auth["mobilePhone"]
+elif "account" in auth and "password" in auth:
+    login_payload["account"] = auth["account"]
+    login_payload["password"] = auth["password"]
+
+resp = requests.post(
+    auth["login_api"],
+    json=login_payload,
+    headers={"Content-Type": "application/json"},
+    timeout=30,
+)
+assert resp.status_code == 200, f"Login failed: {resp.status_code}"
+result = resp.json()
+# 兜底提取token：依次尝试常见key名
+token_data = result.get("data", {})
+token = (token_data.get("accessToken") or 
+         token_data.get("token") or 
+         token_data.get("access_token"))
+assert token, f"无法从响应中提取token: {result}"
 
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     context = browser.new_context()
-    context.add_init_script(f"...")  # 注入token
+    context.add_init_script(f"""
+        (function() {{
+            var token = '{token}';
+            var userInfo = {json.dumps(token_data, ensure_ascii=False)};
+            localStorage.setItem('accessToken', token);
+            localStorage.setItem('token', token);
+            localStorage.setItem('access_token', token);
+            localStorage.setItem('Admin-Token', token);
+            localStorage.setItem('userInfo', JSON.stringify(userInfo));
+            if (userInfo.userId) localStorage.setItem('userId', String(userInfo.userId));
+            if (userInfo.userName) localStorage.setItem('userName', userInfo.userName);
+        }})()
+    """)
     page = context.new_page()
-    page.goto(data["data_sets"][0]["test_data"]["url"])
+    page.goto(data["data_sets"][0]["test_data"]["url"], 
+              wait_until="domcontentloaded", timeout=15000)
     page.wait_for_timeout(3000)
-    assert "login" not in page.url, "认证失败"
+    # 验证：URL不含login说明认证成功
+    assert "login" not in page.url.lower(), f"认证失败，当前URL: {page.url}"
     context.storage_state(path="storageState.json")
     browser.close()
+print("storageState.json 生成成功")
 ```
 
-## 三步注入法模板（普通SPA — 仅当无OAuth重定向时使用）
+## conftest.py 认证相关 fixture
 
 ```python
-# 步骤 1: API登录获取token
-token = response.json().get("data", {}).get("accessToken") or \
-        response.json().get("data", {}).get("token")
+@pytest.fixture(scope="session")
+def session_storage_state():
+    if not Path("storageState.json").exists():
+        raise FileNotFoundError("请先运行: python gen_storage_state.py")
+    return "storageState.json"
 
-# 步骤 2: 三步注入法
-# ① 建立域名上下文
-page.goto(base_domain, timeout=15000, wait_until="domcontentloaded")
+@pytest.fixture(scope="function")
+def context(browser, session_storage_state):
+    ctx = browser.new_context(storage_state=session_storage_state)
+    yield ctx
+    ctx.close()
 
-# ② 注入localStorage
-page.evaluate(f"localStorage.setItem('accessToken', '{token}')")
-page.evaluate(f"localStorage.setItem('token', '{token}')")
-
-# ③ 跳转目标页
-page.goto(target_url, timeout=20000, wait_until="domcontentloaded")
-page.wait_for_timeout(4000)
-
-# 步骤 3: 验证注入成功
-assert "login" not in page.url.lower(), f"登录失败，当前URL: {page.url}"
+@pytest.fixture(scope="function")
+def authenticated_page(context, test_data):
+    page = context.new_page()
+    page.goto(test_data["data_sets"][0]["test_data"]["url"], 
+              wait_until="domcontentloaded", timeout=30000)
+    yield page
+    page.close()
 ```
+
+# 【执行流程】
+
+| 阶段 | 动作 | 关键点 |
+|------|------|--------|
+| 1. 数据对齐 | C:N ↔ id:N 校验，`${}` 变量解析 | 错配立即报错 |
+| 2. DOM探索 | 导航到页面→验证选择器唯一性/可见性→必要时截图 | 确认input vs div，避免定位器陷阱 |
+| 3. 代码生成 | 生成 conftest.py + test_xxx.py | 每步原子化、值从YAML取 |
+| 4. 测试执行 | `pytest --alluredir=allure-results` | 必须执行到有结果 |
+| 5. 报告输出 | `allure generate` → allure-report/ | 截图+日志归档 |
 
 # 【代码质量要求】
 
 | 要求 | 说明 |
-| ---- | ---- |
-| ✅ 三重截图 | 用例开始 + 关键步骤后 + 失败时 |
-| ✅ 异常捕获 | 每个测试方法try/except，失败时截图+日志 |
-| ✅ 禁止硬编码 | 所有值从YAML读取 |
-| ✅ 选择器TODO | 不确定的选择器标注 `# TODO: 请确认选择器` |
+|------|------|
+| 三重截图 | 用例开始时 + 关键步骤后 + 失败时(`page.screenshot()`) |
+| 异常捕获 | 每个测试方法 try/except，失败时截图+打印当前URL |
+| 禁止硬编码 | 所有URL/定位器/预期值从YAML读取 |
+| 选择器验证 | 不确定的选择器打印DOM结构验证，标注 `# TODO: 请确认选择器` |
+| wait_for 优先 | 关键断言前用 `locator.wait_for(state="visible", timeout=5000)` 替代纯 `wait_for_timeout` |
+| 原子步骤 | 一个步骤一个操作，用例中的复合操作必须拆解 |
 
-# 【操作执行规范】
+# 【操作API速查】
 
-| 操作类型 | Playwright API |
-| -------- | -------------- |
-| Click | `page.locator().click()` |
-| Input | `page.locator().fill()` |
-| Upload | `page.locator("input[type=\"file\"]").set_input_files()` — 必须指向`<input>`，不能指向`<div>` |
-| Verify | `expect(page.locator()).to_xxx()` |
-| Wait | `page.locator().wait_for()` |
+| 操作 | Playwright API | 注意事项 |
+|------|---------------|---------|
+| 点击 | `page.locator(sel).click()` | 先 `wait_for("visible")` |
+| 输入 | `page.locator(sel).fill(text)` | 先 `clear()` 再 `fill()` |
+| 文件上传 | `page.locator("input[type='file']").set_input_files(path)` | 必须指向 `<input>`，不能指向 `<div>` |
+| 断言可见 | `expect(page.locator(sel)).to_be_visible()` | |
+| 断言URL | `expect(page).to_have_url(re.compile(url))` | |
+| 断言文本 | `expect(page.locator(sel)).to_contain_text(text)` | |
+| 下拉选择 | `page.locator(sel).select_option(value)` | 原生select用此法 |
+| 级联选择器 | 逐级点击：`locator(has_text=level1).click()` → `wait_for_timeout(800)` → `locator(has_text=level2).click()` | Element UI cascader |
+| 等待 | `page.locator(sel).wait_for(state="visible", timeout=8000)` | 优先于 `wait_for_timeout` |
 
-**超时设置**：页面加载15s、元素等待8s、单个用例120s
+超时设置：页面加载30s、元素等待8s、单用例120s
 
-# 【关键经验】（实战总结）
+# 【提升脚本精度的关键实践】
 
-> 1. **OAuth SPA认证（钉钉/企业微信）**：三步注入法（goto→evaluate→goto）对OAuth应用**无效**，因为SPA在JS执行前就会302重定向到第三方登录页。必须用`addInitScript`在BrowserContext级别注入token，在页面JS启动前设置好localStorage。
-> 2. **addInitScript作用域**：`addInitScript`是BrowserContext的方法，不是Browser。pytest-playwright中重写`context` fixture时用`browser.new_context()`创建，不要对`browser`直接调用。
-> 3. **storageState持久化认证**：addInitScript注入成功后保存`storageState.json`，后续测试通过`browser.new_context(storage_state=...)`直接加载，避免每次调用login API。生成脚本必须独立于pytest运行（避免事件循环冲突）。
-> 4. **pytest-playwright事件循环冲突**：pytest运行期间不能使用`sync_playwright()`，报错"It looks like you are using Playwright Sync API inside the asyncio loop"。storageState的生成/验证逻辑放在独立`.py`脚本中。
-> 5. **token key名需要尝试多种**：不同SPA使用的localStorage key不同（`accessToken`/`token`/`access_token`/`Admin-Token`），同时注入所有可能的key名和完整userInfo数据。
-> 6. **文件上传定位器陷阱**：上传区域`<div class="upload-area">`不是真正的文件输入元素。文件输入通常是隐藏的`<input type="file" style="display:none">`，与上传区域div是兄弟元素。`set_input_files`必须作用于`input[type="file"]`，不能作用于div。
-> 7. **DOM探索不可省略**：用例中的选择器可能不准确。必须：①导航到目标页后截图+打印DOM结构 ②模拟完整操作流程（点击→等待→再搜索）③验证选择器实际指向的元素类型（div vs input）。
-> 8. **页面加载策略**：不稳定页面避免`networkidle`，改用`domcontentloaded` + `wait_for_timeout(3000)`
-> 9. **Playwright严格模式**：选择器必须唯一
-> 10. **pytest fixture依赖**：必须在函数签名中显式声明所有依赖
-> 11. **SPA应用特性**：单页应用点击按钮后URL可能不变，不能用URL变化判断操作成功
-> 12. **API响应容错**：token提取需多层防御：`data.get("data", {}).get("accessToken") or data.get("access_token") or data.get("token")`。注意驼峰命名`accessToken`和蛇形命名`access_token`都常见。
-> 13. **上传后等待时间**：文件上传后需等待3s+让UI渲染完成，再执行断言
-> 14. **测试执行即验证**：代码生成后必须立即运行pytest，不允许只生成不执行
-> 15. **登录API返回格式不确定**：token可能在`data.accessToken`、`data.token`、`data.access_token`等路径，需要打印完整响应后确定提取路径，不要猜测。
+1. **DOM探索不可省略**：生成代码前，必须导航到目标页→截图→打印关键区域DOM→验证选择器指向的元素类型。用例中的选择器可能不准确。
 
-# 【工作流示意】
+2. **文件上传定位器**：上传区域 `<div class="upload-area">` 不是真正的文件输入。文件输入通常是隐藏的 `<input type="file">`，与上传区域div是兄弟元素。`set_input_files()` 必须作用于 `input[type="file"]`。
 
+3. **SPA页面判断**：点击按钮后URL可能不变。不要仅用URL变化判断操作成功，优先用元素可见性/文案变化验证。
+
+4. **token key兼容**：不同系统用不同localStorage key，同时注入 `accessToken`/`token`/`access_token`/`Admin-Token`。兜底提取时注意驼峰(`accessToken`)和蛇形(`access_token`)都常见。
+
+5. **上传后等待**：文件上传后需等待3s+让UI渲染完成，再执行后续操作。
+
+6. **Element UI级联选择器**：`.el-cascader-node__label:visible` 定位选项标签，`has_text` 匹配文本，`.first.click()` 选第一个匹配项。每级点击后等待800ms让下一级渲染。
+
+7. **选择器策略**：优先用 `text=` 或 `has_text` 定位文案稳定的元素；避免依赖自动生成的XPath（如 `//*[@id="app"]/div[1]/div[2]/...`），用有业务含义的属性。
+
+8. **API响应验证**：登录API的响应结构可能不同，先 `print(resp.json())` 确认结构再写提取逻辑，不要猜测字段路径。
+
+# 【YAML认证配置模板】
+
+```yaml
+# 方式一：手机号登录
+auth:
+  login_api: <登录API完整URL>
+  mobilePhone: "<手机号>"
+
+# 方式二：账密登录
+auth:
+  login_api: <登录API完整URL>
+  account: <账号>
+  password: <密码>
 ```
-用户输入（测试用例.md + test_data.yaml）
-  ↓
-1.环境检查 → 2.数据对齐 → 3.认证探索 → 4.变量映射 → 5.DOM探索
-  ↓
-6.定位器解析 → 7.步骤原子化 → 8.代码生成 → 9.测试执行 → 10.报告输出
-  ↓
-✅ 完整测试闭环
-```
 
-> **执行要求**：严格按照十个阶段依次输出。代码生成后必须尝试执行，执行结果必须包含真实的通过/失败状态。当前环境如无法执行，自动降级为预演模式并给出本地一键运行指南。
+# 【快速检查清单】
+
+```plain
+□ storageState.json 是否由独立的 gen_storage_state.py 生成（而非在pytest中生成）？
+□ auth配置是否按YAML实际字段构造请求体（mobilePhone或account+password）？
+□ 所有选择器是否经DOM探索验证过？
+□ 文件上传是否正确指向 input[type="file"]？
+□ 测试代码中是否存在硬编码的URL/定位器/预期值？
+□ 关键断言前是否用了 wait_for 而非纯 sleep？
+□ 失败时是否会自动截图？
+□ 生成后是否立即运行了 pytest 并拿到了真实结果？
+```
